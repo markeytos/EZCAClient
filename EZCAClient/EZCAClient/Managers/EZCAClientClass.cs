@@ -26,7 +26,7 @@ public interface IEZCAClient
     /// <summary>
     /// Renews a certificate and returns the renewed leaf together with its CA chain (root + issuing CA).
     /// </summary>
-    /// <param name="cert">Certificate to renew. Must contain the RSA private key, used for authentication.</param>
+    /// <param name="cert">Certificate to renew. Must contain its RSA or ECDSA private key, used for authentication.</param>
     /// <param name="csr">CSR of the renewed certificate.</param>
     /// <returns><see cref="CertificateCreatedResponse"/> containing the renewed certificate PEM and its CA chain PEMs.</returns>
     /// <exception cref="HttpRequestException">Error contacting server</exception>
@@ -299,7 +299,7 @@ public class EZCAClientClass : IEZCAClient
         {
             throw new ArgumentNullException(nameof(cert));
         }
-        TokenModel token = CreateRSAJWTToken(cert);
+        TokenModel token = CreateCertificateJWTToken(cert);
         APIResultModel result = await _httpClient.CallGenericAsync(
             _url + "/api/Certificates/RevokeCertificate",
             null,
@@ -339,7 +339,7 @@ public class EZCAClientClass : IEZCAClient
 
         CertRenewReqModel certReq = new(csr, (cert.NotAfter - cert.NotBefore).Days);
         CertificateAuthenticationPayloadModel<CertRenewReqModel> payload = new(cert, certReq);
-        TokenModel token = CreateRSAJWTToken(cert);
+        TokenModel token = CreateCertificateJWTToken(cert);
         APIResultModel result = await _httpClient.CallGenericAsync(
             _url + "/api/Certificates/RenewCertificateV2",
             JsonSerializer.Serialize(payload),
@@ -369,7 +369,7 @@ public class EZCAClientClass : IEZCAClient
 
         CertRenewReqModel certReq = new(csr, (cert.NotAfter - cert.NotBefore).Days);
         CertificateAuthenticationPayloadModel<CertRenewReqModel> payload = new(cert, certReq);
-        TokenModel token = CreateRSAJWTToken(cert);
+        TokenModel token = CreateCertificateJWTToken(cert);
         APIResultModel result = await _httpClient.CallGenericAsync(
             _url + "/api/Certificates/RenewCertificateV3",
             JsonSerializer.Serialize(payload),
@@ -677,7 +677,7 @@ public class EZCAClientClass : IEZCAClient
         string userGuid
     )
     {
-        TokenModel token = CreateRSAJWTToken(agentCertificate);
+        TokenModel token = CreateCertificateJWTToken(agentCertificate);
         APIResultModel result = await _httpClient.CallGenericAsync(
             _url.TrimEnd('/') + "/api/Certificates/RequestSelfServiceCertificateOnBehalfOf",
             JsonSerializer.Serialize(
@@ -982,12 +982,13 @@ public class EZCAClientClass : IEZCAClient
         }
     }
 
-    private static TokenModel CreateRSAJWTToken(X509Certificate2 clientCertificate)
+    private static TokenModel CreateCertificateJWTToken(X509Certificate2 clientCertificate)
     {
-        if (clientCertificate.GetRSAPublicKey() == null)
+        if (!clientCertificate.HasPrivateKey)
         {
             throw new ArgumentException(
-                "Only RSA certificates are supported for certificate based authentication"
+                "The certificate used for certificate based authentication must include its private key",
+                nameof(clientCertificate)
             );
         }
         var headers = new Dictionary<string, object>
@@ -1003,12 +1004,53 @@ public class EZCAClientClass : IEZCAClient
             { "nbf", (ulong)token.NotBefore.ToUnixTimeSeconds() },
             { "exp", (ulong)token.ExpiresOn.ToUnixTimeSeconds() },
         };
-        token.AccessToken = JWT.Encode(
-            payload,
-            clientCertificate.GetRSAPrivateKey(),
-            JwsAlgorithm.RS256,
-            extraHeaders: headers
-        );
+        token.AccessToken = SignCertificateJWT(payload, headers, clientCertificate);
         return token;
+    }
+
+    private static string SignCertificateJWT(
+        Dictionary<string, object> payload,
+        Dictionary<string, object> headers,
+        X509Certificate2 clientCertificate
+    )
+    {
+        using RSA? rsaPrivateKey = clientCertificate.GetRSAPrivateKey();
+        if (rsaPrivateKey != null)
+        {
+            return JWT.Encode(payload, rsaPrivateKey, JwsAlgorithm.RS256, extraHeaders: headers);
+        }
+        using ECDsa? ecdsaPrivateKey = clientCertificate.GetECDsaPrivateKey();
+        if (ecdsaPrivateKey != null)
+        {
+            return JWT.Encode(
+                payload,
+                ecdsaPrivateKey,
+                GetECDsaJwsAlgorithm(ecdsaPrivateKey.KeySize),
+                extraHeaders: headers
+            );
+        }
+        throw new ArgumentException(
+            "Only RSA and ECDSA certificates are supported for certificate based authentication",
+            nameof(clientCertificate)
+        );
+    }
+
+    // JWS ties each ECDSA algorithm to one curve (RFC 7518 §3.4), and jose-jwt refuses a key
+    // whose size does not match the algorithm.
+    private static JwsAlgorithm GetECDsaJwsAlgorithm(int keySizeInBits)
+    {
+        switch (keySizeInBits)
+        {
+            case 256:
+                return JwsAlgorithm.ES256;
+            case 384:
+                return JwsAlgorithm.ES384;
+            case 521:
+                return JwsAlgorithm.ES512;
+            default:
+                throw new ArgumentException(
+                    $"ECDSA keys of {keySizeInBits} bits are not supported for certificate based authentication"
+                );
+        }
     }
 }

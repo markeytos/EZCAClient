@@ -12,11 +12,11 @@
     <PackageIcon>KeytosK.png</PackageIcon>
     <RepositoryUrl>https://github.com/markeytos/EZCAClient</RepositoryUrl>
     <PackageTags>X509Certificate;Certificate Authority;EZCA;Keytos;</PackageTags>
-    <PackageReleaseNotes>RequestCertificateWithChainV2Async now has an overload that takes the extended key usages to request, instead of always requesting client and server authentication.</PackageReleaseNotes>
+    <PackageReleaseNotes>Certificate based authentication (renew, revoke and on-behalf-of requests) now accepts ECDSA certificates (P-256, P-384, P-521) as well as RSA.</PackageReleaseNotes>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
-    <Version>1.0.14</Version>
+    <Version>1.0.15</Version>
   </PropertyGroup>
 
   <ItemGroup>
