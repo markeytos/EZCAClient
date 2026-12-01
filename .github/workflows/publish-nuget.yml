@@ -144,7 +144,9 @@ jobs:
             throw "AzureSignTool $env:AZURE_SIGN_TOOL_VERSION is not signed with the current $env:SIGNING_CERT_NAME certificate. If the certificate was renewed, publish a new $env:AZURE_SIGN_TOOL_REPO release and update AZURE_SIGN_TOOL_VERSION."
           }
 
-          dotnet tool install --global AzureSignTool --version $env:AZURE_SIGN_TOOL_VERSION --add-source $toolDir
+          # --source, not --add-source: with other feeds enabled, the fastest feed holding this version
+          # wins, so a package other than the verified one could be installed.
+          dotnet tool install --global AzureSignTool --version $env:AZURE_SIGN_TOOL_VERSION --source $toolDir
           if ($LASTEXITCODE -ne 0) { throw 'AzureSignTool install failed.' }
 
       - name: Sign EZCAClient.dll
